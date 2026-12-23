@@ -1,0 +1,8 @@
+{
+  "name": "LexiForge — Изучение и повторение иностранных слов",
+  "description": "Приложение для изучения иностранных слов и грамматики: личный словарь, умное повторение, шесть игровых тренировок, чат с ИИ и совместные игры с друзьями.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

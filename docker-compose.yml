@@ -1,0 +1,22 @@
+services:
+  lexiforge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: lexiforge-app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DB_PATH=/app/data/lexiforge.db
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - APP_URL=${APP_URL:-http://localhost:3000}
+    volumes:
+      - lexiforge_data:/app/data
+
+volumes:
+  lexiforge_data:

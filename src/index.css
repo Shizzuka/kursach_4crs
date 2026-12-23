@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Lora", Georgia, "Times New Roman", serif;
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --washi-canvas: #f4efe6;
+    --washi-rail: #ece5d8;
+    --washi-card: #faf7f0;
+    --washi-recessed: #eee8dc;
+    --stone-hairline: #d8cfc0;
+    --stone-strong: #c5b9a6;
+    --sumi-ink: #1e2023;
+    --suiboku-ink: #4d5259;
+    --stone-muted: #686258;
+    --indigo-ai: #23425e;
+    --indigo-ai-hover: #193247;
+    --matcha-moss: #3e6249;
+    --hanko-vermilion: #b54636;
+  }
+
+  html {
+    background-color: var(--washi-canvas);
+    color: var(--sumi-ink);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--washi-canvas);
+    color: var(--sumi-ink);
+    /* Тактильная текстура японской бумаги васи (органическое волокно + мягкий размыв туши) */
+    background-image:
+      radial-gradient(ellipse 90% 45% at 50% -10%, rgba(35, 66, 94, 0.055), transparent 65%),
+      radial-gradient(ellipse 65% 40% at 95% 95%, rgba(62, 98, 73, 0.05), transparent 60%),
+      url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='washi'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.36  0 0 0 0 0.31  0 0 0 0 0.24  0 0 0 0.055 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23washi)'/%3E%3C/svg%3E");
+    background-repeat: no-repeat, no-repeat, repeat;
+    background-size: 100% 100%, 100% 100%, 220px 220px;
+    background-attachment: fixed;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  select option {
+    background-color: #faf7f0;
+    color: #1e2023;
+  }
+
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #ece5d8;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #c5b9a6;
+    border-radius: 9999px;
+    border: 2px solid #ece5d8;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #9f927e;
+  }
+}
+
+.washi-card {
+  background-color: #faf7f0;
+  border: 1px solid #d8cfc0;
+  box-shadow: 0 1px 2px rgba(42, 36, 28, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.washi-card-hover {
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.washi-card-hover:hover {
+  border-color: rgba(35, 66, 94, 0.42);
+  background-color: #fdfbf6;
+  box-shadow: 0 4px 14px rgba(42, 36, 28, 0.065), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.hanko-seal {
+  background-color: #b54636;
+  color: #faf7f0;
+  box-shadow: inset 0 0 0 1px rgba(250, 247, 240, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
