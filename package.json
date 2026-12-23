@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/shared/gamification.test.ts server/services/services.test.ts server/routes/apiRouter.test.ts",
+    "test": "tsx --test src/shared/gamification.test.ts src/shared/aiChoiceParser.test.ts server/services/services.test.ts server/routes/apiRouter.test.ts",
     "test:load": "tsx scripts/loadTest.ts",
     "db:migrate-pg": "tsx scripts/migrateToPostgres.ts"
   },

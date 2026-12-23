@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, RotateCcw, Send, Sparkles, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, LayoutGrid, RotateCcw, Send, Sparkles, Trash2 } from 'lucide-react';
+import { extractAiChoiceOptions } from '../shared/aiChoiceParser';
 import { getLanguageMeta } from '../shared/gamification';
 import type { AiChatMessage, AiPreset, DictionaryEntry, LanguageCode } from '../shared/types';
 import { apiClient } from '../services/apiClient';
+import { AiChoiceTiles } from './AiChoiceTiles';
 
 interface AiTutorViewProps {
   activeLanguage: LanguageCode;
@@ -19,9 +21,22 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [manualInputMode, setManualInputMode] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const langMeta = getLanguageMeta(activeLanguage);
+
+  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+  const activeChoices = useMemo(() => {
+    if (loadingHistory || sending || !lastMessage || lastMessage.sender !== 'assistant') {
+      return [];
+    }
+    return extractAiChoiceOptions(lastMessage.content);
+  }, [lastMessage, loadingHistory, sending]);
+
+  useEffect(() => {
+    setManualInputMode(false);
+  }, [lastMessage?.id, preset, activeLanguage]);
 
   const loadHistory = async (targetPreset: AiPreset, lang: LanguageCode) => {
     setLoadingHistory(true);
@@ -41,8 +56,10 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
   }, [preset, activeLanguage]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [messages, activeChoices.length]);
 
   const sendPrompt = async (textToSend: string) => {
     const trimmed = textToSend.trim();
@@ -217,8 +234,8 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
       )}
 
       {/* Окно диалога */}
-      <div className="washi-card flex h-[520px] flex-col rounded-2xl overflow-hidden">
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      <div className="washi-card flex h-[calc(100dvh-340px)] min-h-[380px] max-h-[680px] flex-col rounded-2xl overflow-hidden sm:h-[calc(100dvh-270px)] sm:min-h-[500px]">
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3.5 sm:p-5 sm:space-y-4">
           {loadingHistory ? (
             <div className="py-12 text-center text-sm text-[#686258]">Загрузка истории...</div>
           ) : messages.length === 0 ? (
@@ -279,35 +296,54 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
               </div>
             </div>
           )}
-          <div ref={bottomRef} />
         </div>
 
-        <form
-          onSubmit={handleSubmit}
-          className="border-t border-[#D8CFC0] bg-[#EEE8DC]/70 p-3.5 flex items-center gap-3"
-        >
-          <input
-            type="text"
-            aria-label="Сообщение ИИ-помощнику"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
+        {activeChoices.length >= 2 && !manualInputMode ? (
+          <AiChoiceTiles
+            options={activeChoices}
             disabled={sending}
-            placeholder={
-              preset === 'study'
-                ? 'Спросите о значении слова или грамматическом правиле...'
-                : 'Напишите «Начни тест» или дайте ответ на задание...'
-            }
-            className="flex-1 rounded-xl border border-[#CFC4B2] bg-[#FAF7F0] px-4 py-2.5 text-sm text-[#1E2023] placeholder:text-[#8E867A] focus:border-[#23425E] focus:outline-none focus:ring-2 focus:ring-[#23425E]/15"
+            onSelect={(option) => void sendPrompt(option.sendText)}
+            onSwitchToTyping={() => setManualInputMode(true)}
           />
-          <button
-            type="submit"
-            disabled={sending || !input.trim()}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#23425E] px-4 py-2.5 text-sm font-semibold text-[#FAF7F0] hover:bg-[#193247] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Send className="h-4 w-4" />
-            Отправить
-          </button>
-        </form>
+        ) : (
+          <div className="border-t border-[#D8CFC0] bg-[#EEE8DC]/70 p-3.5 space-y-2">
+            {activeChoices.length >= 2 && manualInputMode && (
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setManualInputMode(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[#23425E] hover:bg-[#E4DCCE] transition-colors cursor-pointer"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  Показать варианты ответа
+                </button>
+              </div>
+            )}
+            <form onSubmit={handleSubmit} className="flex items-center gap-3">
+              <input
+                type="text"
+                aria-label="Сообщение ИИ-помощнику"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                disabled={sending}
+                placeholder={
+                  preset === 'study'
+                    ? 'Спросите о значении слова или грамматическом правиле...'
+                    : 'Напишите «Начни тест» или дайте ответ на задание...'
+                }
+                className="flex-1 rounded-xl border border-[#CFC4B2] bg-[#FAF7F0] px-4 py-2.5 text-sm text-[#1E2023] placeholder:text-[#8E867A] focus:border-[#23425E] focus:outline-none focus:ring-2 focus:ring-[#23425E]/15"
+              />
+              <button
+                type="submit"
+                disabled={sending || !input.trim()}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#23425E] px-4 py-2.5 text-sm font-semibold text-[#FAF7F0] hover:bg-[#193247] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Send className="h-4 w-4" />
+                Отправить
+              </button>
+            </form>
+          </div>
+        )}
       </div>
     </div>
   );
