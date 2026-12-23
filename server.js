@@ -4398,6 +4398,63 @@ function getAiClient() {
     httpOptions: { headers: { "User-Agent": "aistudio-build" } }
   });
 }
+async function generateAiText(ai, input, systemInstruction, logTag, fallbackErrMsg) {
+  const primaryModel = process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen";
+  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-2.5-flash";
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: primaryModel,
+        input,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: "low" },
+        store: false
+      });
+      return interaction.output_text?.trim() ?? "";
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "\u041E\u0448\u0438\u0431\u043A\u0430 \u043E\u0431\u0440\u0430\u0449\u0435\u043D\u0438\u044F \u043A Gemini API";
+      const isRateLimit = detail.includes("429") || detail.includes("RESOURCE_EXHAUSTED");
+      if (isRateLimit && attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        continue;
+      }
+      if (isRateLimit) {
+        throw new ServiceError(
+          "\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u043C\u043D\u043E\u0433\u043E \u0437\u0430\u043F\u0440\u043E\u0441\u043E\u0432 \u043F\u043E\u0434\u0440\u044F\u0434. \u041F\u043E\u0434\u043E\u0436\u0434\u0438\u0442\u0435 \u043D\u0435\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u0441\u0435\u043A\u0443\u043D\u0434 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
+          429
+        );
+      }
+      const apiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
+      const isVertexExpressKey = process.env.GOOGLE_GENAI_USE_VERTEXAI === "true" || apiKey.startsWith("AQ.");
+      const isAuthFailure = !isVertexExpressKey && (detail.includes("401") || detail.includes("403") || detail.includes("API_KEY_INVALID") || detail.includes("PERMISSION_DENIED"));
+      if (!isAuthFailure) {
+        try {
+          const fallbackClient = isVertexExpressKey ? new GoogleGenAI({
+            apiKey,
+            vertexai: true,
+            httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+          }) : ai;
+          const response = await fallbackClient.models.generateContent({
+            model: fallbackModel,
+            contents: input,
+            config: {
+              systemInstruction
+            }
+          });
+          const fallbackText = response.text?.trim() ?? "";
+          if (fallbackText) return fallbackText;
+        } catch (fallbackErr) {
+          const fbDetail = fallbackErr instanceof Error ? fallbackErr.message : "Fallback error";
+          console.error(`[${logTag} fallback]`, fbDetail);
+        }
+      }
+      console.error(`[${logTag}]`, detail);
+      throw new ServiceError(fallbackErrMsg, 502);
+    }
+  }
+  return "";
+}
 function buildSystemInstruction(preset, language, vocabularySample) {
   const langMeta = getLanguageMeta(language);
   const wordsBlock = vocabularySample.length > 0 ? vocabularySample.map((w) => `- ${w.term} (${w.kind === "grammar" ? "\u0433\u0440\u0430\u043C\u043C\u0430\u0442\u0438\u043A\u0430" : "\u0441\u043B\u043E\u0432\u043E"}) \u2014 ${w.translation}`).join("\n") : "\u0421\u043B\u043E\u0432\u0430\u0440\u044C \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F \u043F\u043E\u043A\u0430 \u043F\u0443\u0441\u0442.";
@@ -4472,36 +4529,13 @@ ${historyContext}
 
 \u041D\u043E\u0432\u043E\u0435 \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u0441\u0442\u0443\u0434\u0435\u043D\u0442\u0430: ${text}` : text;
     const systemInstruction = buildSystemInstruction(validPreset, validLang, sample);
-    let replyText = "";
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const interaction = await ai.interactions.create({
-          model: "gemini-4-hydrogen",
-          input: fullPrompt,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: "low" },
-          store: false
-        });
-        replyText = interaction.output_text?.trim() ?? "";
-        break;
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : "\u041E\u0448\u0438\u0431\u043A\u0430 \u043E\u0431\u0440\u0430\u0449\u0435\u043D\u0438\u044F \u043A Gemini API";
-        const isRateLimit = detail.includes("429") || detail.includes("RESOURCE_EXHAUSTED");
-        if (isRateLimit && attempt < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 2500));
-          continue;
-        }
-        if (isRateLimit) {
-          throw new ServiceError(
-            "\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u043C\u043D\u043E\u0433\u043E \u0437\u0430\u043F\u0440\u043E\u0441\u043E\u0432 \u043F\u043E\u0434\u0440\u044F\u0434. \u041F\u043E\u0434\u043E\u0436\u0434\u0438\u0442\u0435 \u043D\u0435\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u0441\u0435\u043A\u0443\u043D\u0434 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
-            429
-          );
-        }
-        console.error("[aiTutorService.sendMessage]", detail);
-        throw new ServiceError("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u043E\u0442\u0432\u0435\u0442. \u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u0435\u0449\u0451 \u0440\u0430\u0437.", 502);
-      }
-    }
+    const replyText = await generateAiText(
+      ai,
+      fullPrompt,
+      systemInstruction,
+      "aiTutorService.sendMessage",
+      "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u043E\u0442\u0432\u0435\u0442. \u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u0435\u0449\u0451 \u0440\u0430\u0437."
+    );
     if (!replyText) {
       throw new ServiceError("\u0418\u0418-\u043F\u043E\u043C\u043E\u0449\u043D\u0438\u043A \u0432\u0435\u0440\u043D\u0443\u043B \u043F\u0443\u0441\u0442\u043E\u0439 \u043E\u0442\u0432\u0435\u0442. \u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u043F\u0435\u0440\u0435\u0444\u043E\u0440\u043C\u0443\u043B\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0437\u0430\u043F\u0440\u043E\u0441.", 502);
     }
@@ -4534,36 +4568,13 @@ ${historyContext}
       `\u0412\u0435\u0440\u043D\u0438 \u0422\u041E\u041B\u042C\u041A\u041E \u0432\u0430\u043B\u0438\u0434\u043D\u044B\u0439 JSON-\u043E\u0431\u044A\u0435\u043A\u0442 \u0431\u0435\u0437 markdown-\u0431\u043B\u043E\u043A\u043E\u0432 \u0438 \u043F\u043E\u044F\u0441\u043D\u0435\u043D\u0438\u0439 \u0441\u043E \u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0438\u043C\u0438 \u043F\u043E\u043B\u044F\u043C\u0438:`,
       `{"translation":"\u043A\u0440\u0430\u0442\u043A\u0438\u0439 \u0442\u043E\u0447\u043D\u044B\u0439 \u043F\u0435\u0440\u0435\u0432\u043E\u0434 \u043D\u0430 \u0440\u0443\u0441\u0441\u043A\u0438\u0439 (1-3 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u044F \u0447\u0435\u0440\u0435\u0437 \u0437\u0430\u043F\u044F\u0442\u0443\u044E)","transcription":"\u0444\u043E\u043D\u0435\u0442\u0438\u0447\u0435\u0441\u043A\u0430\u044F \u0442\u0440\u0430\u043D\u0441\u043A\u0440\u0438\u043F\u0446\u0438\u044F \u0432 \u043A\u0432\u0430\u0434\u0440\u0430\u0442\u043D\u044B\u0445 \u0441\u043A\u043E\u0431\u043A\u0430\u0445 [ ... ]","exampleSentence":"\u043E\u0434\u043D\u043E \u0435\u0441\u0442\u0435\u0441\u0442\u0432\u0435\u043D\u043D\u043E\u0435 \u043F\u0440\u0435\u0434\u043B\u043E\u0436\u0435\u043D\u0438\u0435 \u043D\u0430 ${langMeta.nativeName} \u0441 \u0442\u043E\u0447\u043D\u044B\u043C \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u043D\u0438\u0435\u043C \u0442\u0435\u0440\u043C\u0438\u043D\u0430","grammarNote":"\u043A\u043E\u0440\u043E\u0442\u043A\u0430\u044F \u0433\u0440\u0430\u043C\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0430\u044F \u0438\u043B\u0438 \u0443\u043F\u043E\u0442\u0440\u0435\u0431\u0438\u0442\u0435\u043B\u044C\u043D\u0430\u044F \u0437\u0430\u043C\u0435\u0442\u043A\u0430 \u043D\u0430 \u0440\u0443\u0441\u0441\u043A\u043E\u043C (\u0434\u043E 120 \u0441\u0438\u043C\u0432\u043E\u043B\u043E\u0432)","kind":"word \u0438\u043B\u0438 grammar"}`
     ].join("\n");
-    let rawText = "";
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const interaction = await ai.interactions.create({
-          model: "gemini-4-hydrogen",
-          input: `\u0417\u0430\u043F\u043E\u043B\u043D\u0438 \u0441\u043B\u043E\u0432\u0430\u0440\u043D\u0443\u044E \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0443 \u0434\u043B\u044F \u0442\u0435\u0440\u043C\u0438\u043D\u0430: "${term}"`,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: "low" },
-          store: false
-        });
-        rawText = interaction.output_text?.trim() ?? "";
-        break;
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : "\u041E\u0448\u0438\u0431\u043A\u0430 \u043E\u0431\u0440\u0430\u0449\u0435\u043D\u0438\u044F \u043A Gemini API";
-        const isRateLimit = detail.includes("429") || detail.includes("RESOURCE_EXHAUSTED");
-        if (isRateLimit && attempt < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 2e3));
-          continue;
-        }
-        if (isRateLimit) {
-          throw new ServiceError(
-            "\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u043C\u043D\u043E\u0433\u043E \u0437\u0430\u043F\u0440\u043E\u0441\u043E\u0432 \u043F\u043E\u0434\u0440\u044F\u0434. \u041F\u043E\u0434\u043E\u0436\u0434\u0438\u0442\u0435 \u043D\u0435\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u0441\u0435\u043A\u0443\u043D\u0434 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
-            429
-          );
-        }
-        console.error("[aiTutorService.lookupWordCard]", detail);
-        throw new ServiceError("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u043E\u043B\u043D\u0438\u0442\u044C \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0443. \u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u0435\u0449\u0451 \u0440\u0430\u0437.", 502);
-      }
-    }
+    const rawText = await generateAiText(
+      ai,
+      `\u0417\u0430\u043F\u043E\u043B\u043D\u0438 \u0441\u043B\u043E\u0432\u0430\u0440\u043D\u0443\u044E \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0443 \u0434\u043B\u044F \u0442\u0435\u0440\u043C\u0438\u043D\u0430: "${term}"`,
+      systemInstruction,
+      "aiTutorService.lookupWordCard",
+      "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u043E\u043B\u043D\u0438\u0442\u044C \u043A\u0430\u0440\u0442\u043E\u0447\u043A\u0443. \u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u0435\u0449\u0451 \u0440\u0430\u0437."
+    );
     const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
     let parsed;
     try {
@@ -5373,7 +5384,48 @@ function attachCollabWebSocket(server) {
       }
     }
   };
-  const removeParticipantFromRoom = (roomCode, userId) => {
+  const parseSessionCookie = (cookieHeader) => {
+    if (!cookieHeader) return "";
+    for (const part of cookieHeader.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx > 0 && part.slice(0, idx).trim() === "lexiforge_session") {
+        try {
+          return decodeURIComponent(part.slice(idx + 1).trim());
+        } catch {
+          return part.slice(idx + 1).trim();
+        }
+      }
+    }
+    return "";
+  };
+  const advanceRoundOrFinish = async (room) => {
+    if (room.status !== "active" || room.participants.length === 0) return;
+    if (room.answeredInCurrentRound.size < room.participants.length) return;
+    if (room.currentQuestionIndex + 1 < room.totalQuestions) {
+      room.currentQuestionIndex += 1;
+      room.answeredInCurrentRound.clear();
+    } else {
+      room.status = "finished";
+      for (const p of room.participants) {
+        const correctItems = room.correctCounts.get(p.userId) ?? 0;
+        const accuracy = room.totalQuestions > 0 ? Math.round(correctItems / room.totalQuestions * 100) : 0;
+        await statsRepository.recordSession({
+          userId: p.userId,
+          language: room.language,
+          mode: "quiz",
+          totalItems: room.totalQuestions,
+          correctItems,
+          accuracy,
+          xpEarned: p.score
+        });
+        if (p.score > 0) {
+          await userRepository.addXpAndTouchStreak(p.userId, p.score);
+        }
+      }
+      broadcastLobbyList();
+    }
+  };
+  const removeParticipantFromRoom = async (roomCode, userId) => {
     const room = rooms.get(roomCode);
     if (!room) return;
     room.participants = room.participants.filter((p) => p.userId !== userId);
@@ -5384,13 +5436,16 @@ function attachCollabWebSocket(server) {
       if (room.hostUserId === userId) {
         room.hostUserId = room.participants[0].userId;
       }
+      if (room.status === "active") {
+        await advanceRoundOrFinish(room);
+      }
       broadcastToRoom(roomCode, { type: "room:state", room: sanitizeRoomForClient(room) });
     }
   };
   wss.on("connection", async (ws, req) => {
     try {
       const reqUrl = new URL(req.url ?? "/ws/collab", "http://localhost");
-      const token = reqUrl.searchParams.get("token") ?? "";
+      const token = reqUrl.searchParams.get("token")?.trim() || parseSessionCookie(req.headers.cookie);
       const user = await authService.resolveAuthenticatedUser(token);
       if (!user) {
         ws.send(JSON.stringify({ type: "error", message: "\u041E\u0448\u0438\u0431\u043A\u0430 \u0432\u0445\u043E\u0434\u0430. \u041E\u0431\u043D\u043E\u0432\u0438\u0442\u0435 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0443." }));
@@ -5437,7 +5492,7 @@ function attachCollabWebSocket(server) {
           return;
         }
         if (ws.roomCode) {
-          removeParticipantFromRoom(ws.roomCode, ws.user.id);
+          await removeParticipantFromRoom(ws.roomCode, ws.user.id);
           ws.roomCode = void 0;
         }
         for (const [existingCode, existingRoom] of rooms.entries()) {
@@ -5490,7 +5545,7 @@ function attachCollabWebSocket(server) {
           return;
         }
         if (ws.roomCode && ws.roomCode !== code) {
-          removeParticipantFromRoom(ws.roomCode, ws.user.id);
+          await removeParticipantFromRoom(ws.roomCode, ws.user.id);
         }
         if (!room.participants.some((p) => p.userId === ws.user.id)) {
           room.participants.push({
@@ -5596,31 +5651,7 @@ function attachCollabWebSocket(server) {
             );
           }
         }
-        if (room.answeredInCurrentRound.size >= room.participants.length) {
-          if (room.currentQuestionIndex + 1 < room.totalQuestions) {
-            room.currentQuestionIndex += 1;
-            room.answeredInCurrentRound.clear();
-          } else {
-            room.status = "finished";
-            for (const p of room.participants) {
-              const correctItems = room.correctCounts.get(p.userId) ?? 0;
-              const accuracy = room.totalQuestions > 0 ? Math.round(correctItems / room.totalQuestions * 100) : 0;
-              await statsRepository.recordSession({
-                userId: p.userId,
-                language: room.language,
-                mode: "quiz",
-                totalItems: room.totalQuestions,
-                correctItems,
-                accuracy,
-                xpEarned: p.score
-              });
-              if (p.score > 0) {
-                await userRepository.addXpAndTouchStreak(p.userId, p.score);
-              }
-            }
-            broadcastLobbyList();
-          }
-        }
+        await advanceRoundOrFinish(room);
         broadcastToRoom(room.roomCode, {
           type: "room:state",
           room: sanitizeRoomForClient(room)
@@ -5630,14 +5661,15 @@ function attachCollabWebSocket(server) {
       if (msg.type === "room:leave" && ws.roomCode) {
         const code = ws.roomCode;
         ws.roomCode = void 0;
-        removeParticipantFromRoom(code, ws.user.id);
+        await removeParticipantFromRoom(code, ws.user.id);
         broadcastLobbyList();
       }
     });
     ws.on("close", () => {
       if (ws.roomCode && ws.user) {
-        removeParticipantFromRoom(ws.roomCode, ws.user.id);
-        broadcastLobbyList();
+        const code = ws.roomCode;
+        const uid = ws.user.id;
+        void removeParticipantFromRoom(code, uid).then(() => broadcastLobbyList());
       }
     });
   });

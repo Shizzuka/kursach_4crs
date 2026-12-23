@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, KeyRound, Mail, Save } from 'lucide-react';
 import {
   calculateLevelInfo,
@@ -19,6 +19,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ user, onUserUpdated })
   const [nativeLanguage, setNativeLanguage] = useState(user.nativeLanguage);
   const [dailyGoal, setDailyGoal] = useState(user.dailyGoal);
   const [bio, setBio] = useState(user.bio);
+
+  useEffect(() => {
+    setTargetLanguage(user.targetLanguage);
+  }, [user.targetLanguage]);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

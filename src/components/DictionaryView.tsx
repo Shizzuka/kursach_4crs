@@ -329,7 +329,7 @@ export const DictionaryView: React.FC<DictionaryViewProps> = ({
   const handleAiLookup = async () => {
     const query = term.trim();
     if (!query) {
-      setError('Сначала введите английское слово или фразу для автозаполнения через ИИ.');
+      setError('Сначала введите слово или фразу для автозаполнения через ИИ.');
       return;
     }
     setError(null);

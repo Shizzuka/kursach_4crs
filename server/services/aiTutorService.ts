@@ -23,6 +23,85 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
+async function generateAiText(
+  ai: GoogleGenAI,
+  input: string,
+  systemInstruction: string,
+  logTag: string,
+  fallbackErrMsg: string
+): Promise<string> {
+  const primaryModel = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
+  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-2.5-flash';
+  const maxAttempts = 2;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: primaryModel,
+        input,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+      });
+      return interaction.output_text?.trim() ?? '';
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Ошибка обращения к Gemini API';
+      const isRateLimit = detail.includes('429') || detail.includes('RESOURCE_EXHAUSTED');
+      if (isRateLimit && attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        continue;
+      }
+      if (isRateLimit) {
+        throw new ServiceError(
+          'Слишком много запросов подряд. Подождите несколько секунд и повторите.',
+          429
+        );
+      }
+
+      // Для локального запуска с внешним ключом Gemini или Vertex AI Express (AQ.*),
+      // где preview-алиас или Interactions endpoint могут быть недоступны, пробуем fallback-модель.
+      const apiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+      const isVertexExpressKey =
+        process.env.GOOGLE_GENAI_USE_VERTEXAI === 'true' || apiKey.startsWith('AQ.');
+      const isAuthFailure =
+        !isVertexExpressKey &&
+        (detail.includes('401') ||
+          detail.includes('403') ||
+          detail.includes('API_KEY_INVALID') ||
+          detail.includes('PERMISSION_DENIED'));
+
+      if (!isAuthFailure) {
+        try {
+          const fallbackClient = isVertexExpressKey
+            ? new GoogleGenAI({
+                apiKey,
+                vertexai: true,
+                httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+              })
+            : ai;
+          const response = await fallbackClient.models.generateContent({
+            model: fallbackModel,
+            contents: input,
+            config: {
+              systemInstruction,
+            },
+          });
+          const fallbackText = response.text?.trim() ?? '';
+          if (fallbackText) return fallbackText;
+        } catch (fallbackErr) {
+          const fbDetail =
+            fallbackErr instanceof Error ? fallbackErr.message : 'Fallback error';
+          console.error(`[${logTag} fallback]`, fbDetail);
+        }
+      }
+
+      console.error(`[${logTag}]`, detail);
+      throw new ServiceError(fallbackErrMsg, 502);
+    }
+  }
+  return '';
+}
+
 function buildSystemInstruction(
   preset: AiPreset,
   language: LanguageCode,
@@ -134,36 +213,13 @@ export const aiTutorService = {
 
     const systemInstruction = buildSystemInstruction(validPreset, validLang, sample);
 
-    let replyText = '';
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-4-hydrogen',
-          input: fullPrompt,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'low' },
-          store: false,
-        });
-        replyText = interaction.output_text?.trim() ?? '';
-        break;
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : 'Ошибка обращения к Gemini API';
-        const isRateLimit = detail.includes('429') || detail.includes('RESOURCE_EXHAUSTED');
-        if (isRateLimit && attempt < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 2500));
-          continue;
-        }
-        if (isRateLimit) {
-          throw new ServiceError(
-            'Слишком много запросов подряд. Подождите несколько секунд и повторите.',
-            429
-          );
-        }
-        console.error('[aiTutorService.sendMessage]', detail);
-        throw new ServiceError('Не удалось получить ответ. Попробуйте ещё раз.', 502);
-      }
-    }
+    const replyText = await generateAiText(
+      ai,
+      fullPrompt,
+      systemInstruction,
+      'aiTutorService.sendMessage',
+      'Не удалось получить ответ. Попробуйте ещё раз.'
+    );
 
     if (!replyText) {
       throw new ServiceError('ИИ-помощник вернул пустой ответ. Попробуйте переформулировать запрос.', 502);
@@ -215,36 +271,13 @@ export const aiTutorService = {
       `{"translation":"краткий точный перевод на русский (1-3 значения через запятую)","transcription":"фонетическая транскрипция в квадратных скобках [ ... ]","exampleSentence":"одно естественное предложение на ${langMeta.nativeName} с точным использованием термина","grammarNote":"короткая грамматическая или употребительная заметка на русском (до 120 символов)","kind":"word или grammar"}`,
     ].join('\n');
 
-    let rawText = '';
-    const maxAttempts = 2;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-4-hydrogen',
-          input: `Заполни словарную карточку для термина: "${term}"`,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'low' },
-          store: false,
-        });
-        rawText = interaction.output_text?.trim() ?? '';
-        break;
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : 'Ошибка обращения к Gemini API';
-        const isRateLimit = detail.includes('429') || detail.includes('RESOURCE_EXHAUSTED');
-        if (isRateLimit && attempt < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          continue;
-        }
-        if (isRateLimit) {
-          throw new ServiceError(
-            'Слишком много запросов подряд. Подождите несколько секунд и повторите.',
-            429
-          );
-        }
-        console.error('[aiTutorService.lookupWordCard]', detail);
-        throw new ServiceError('Не удалось заполнить карточку. Попробуйте ещё раз.', 502);
-      }
-    }
+    const rawText = await generateAiText(
+      ai,
+      `Заполни словарную карточку для термина: "${term}"`,
+      systemInstruction,
+      'aiTutorService.lookupWordCard',
+      'Не удалось заполнить карточку. Попробуйте ещё раз.'
+    );
 
     const cleaned = rawText
       .replace(/^```(?:json)?\s*/i, '')

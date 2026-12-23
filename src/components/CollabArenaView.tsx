@@ -51,14 +51,15 @@ export const CollabArenaView: React.FC<CollabArenaViewProps> = ({
   }, []);
 
   useEffect(() => {
-    const token = getMemoryToken();
-    if (!token) {
-      setError('Не удалось подключиться. Обновите страницу и попробуйте ещё раз.');
-      return;
-    }
+    setCreateLanguage(user.targetLanguage);
+  }, [user.targetLanguage]);
 
+  useEffect(() => {
+    const token = getMemoryToken();
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws/collab?token=${encodeURIComponent(token)}`;
+    const wsUrl = token
+      ? `${protocol}//${window.location.host}/ws/collab?token=${encodeURIComponent(token)}`
+      : `${protocol}//${window.location.host}/ws/collab`;
     const socket = new WebSocket(wsUrl);
     wsRef.current = socket;
 

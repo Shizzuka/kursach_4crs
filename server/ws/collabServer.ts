@@ -178,7 +178,54 @@ export function attachCollabWebSocket(server: HttpServer): void {
     }
   };
 
-  const removeParticipantFromRoom = (roomCode: string, userId: number) => {
+  const parseSessionCookie = (cookieHeader: string | undefined): string => {
+    if (!cookieHeader) return '';
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx > 0 && part.slice(0, idx).trim() === 'lexiforge_session') {
+        try {
+          return decodeURIComponent(part.slice(idx + 1).trim());
+        } catch {
+          return part.slice(idx + 1).trim();
+        }
+      }
+    }
+    return '';
+  };
+
+  const advanceRoundOrFinish = async (room: InternalRoom): Promise<void> => {
+    if (room.status !== 'active' || room.participants.length === 0) return;
+    if (room.answeredInCurrentRound.size < room.participants.length) return;
+
+    if (room.currentQuestionIndex + 1 < room.totalQuestions) {
+      room.currentQuestionIndex += 1;
+      room.answeredInCurrentRound.clear();
+    } else {
+      room.status = 'finished';
+      for (const p of room.participants) {
+        const correctItems = room.correctCounts.get(p.userId) ?? 0;
+        const accuracy =
+          room.totalQuestions > 0
+            ? Math.round((correctItems / room.totalQuestions) * 100)
+            : 0;
+        await statsRepository.recordSession({
+          userId: p.userId,
+          language: room.language,
+          mode: 'quiz',
+          totalItems: room.totalQuestions,
+          correctItems,
+          accuracy,
+          xpEarned: p.score,
+        });
+        if (p.score > 0) {
+          await userRepository.addXpAndTouchStreak(p.userId, p.score);
+        }
+      }
+      broadcastLobbyList();
+    }
+  };
+
+  const removeParticipantFromRoom = async (roomCode: string, userId: number) => {
     const room = rooms.get(roomCode);
     if (!room) return;
     room.participants = room.participants.filter((p) => p.userId !== userId);
@@ -189,6 +236,9 @@ export function attachCollabWebSocket(server: HttpServer): void {
       if (room.hostUserId === userId) {
         room.hostUserId = room.participants[0].userId;
       }
+      if (room.status === 'active') {
+        await advanceRoundOrFinish(room);
+      }
       broadcastToRoom(roomCode, { type: 'room:state', room: sanitizeRoomForClient(room) });
     }
   };
@@ -196,7 +246,8 @@ export function attachCollabWebSocket(server: HttpServer): void {
   wss.on('connection', async (ws: AuthedSocket, req) => {
     try {
       const reqUrl = new URL(req.url ?? '/ws/collab', 'http://localhost');
-      const token = reqUrl.searchParams.get('token') ?? '';
+      const token =
+        reqUrl.searchParams.get('token')?.trim() || parseSessionCookie(req.headers.cookie);
       const user = await authService.resolveAuthenticatedUser(token);
       if (!user) {
         ws.send(JSON.stringify({ type: 'error', message: 'Ошибка входа. Обновите страницу.' }));
@@ -260,7 +311,7 @@ export function attachCollabWebSocket(server: HttpServer): void {
 
         // Закрываем предыдущую ожидающую комнату этого же организатора, чтобы избежать дубликатов
         if (ws.roomCode) {
-          removeParticipantFromRoom(ws.roomCode, ws.user.id);
+          await removeParticipantFromRoom(ws.roomCode, ws.user.id);
           ws.roomCode = undefined;
         }
         for (const [existingCode, existingRoom] of rooms.entries()) {
@@ -316,7 +367,7 @@ export function attachCollabWebSocket(server: HttpServer): void {
           return;
         }
         if (ws.roomCode && ws.roomCode !== code) {
-          removeParticipantFromRoom(ws.roomCode, ws.user.id);
+          await removeParticipantFromRoom(ws.roomCode, ws.user.id);
         }
         if (!room.participants.some((p) => p.userId === ws.user!.id)) {
           room.participants.push({
@@ -440,34 +491,7 @@ export function attachCollabWebSocket(server: HttpServer): void {
         }
 
         // Если все участники ответили, переходим к следующему вопросу или завершаем сессию
-        if (room.answeredInCurrentRound.size >= room.participants.length) {
-          if (room.currentQuestionIndex + 1 < room.totalQuestions) {
-            room.currentQuestionIndex += 1;
-            room.answeredInCurrentRound.clear();
-          } else {
-            room.status = 'finished';
-            for (const p of room.participants) {
-              const correctItems = room.correctCounts.get(p.userId) ?? 0;
-              const accuracy =
-                room.totalQuestions > 0
-                  ? Math.round((correctItems / room.totalQuestions) * 100)
-                  : 0;
-              await statsRepository.recordSession({
-                userId: p.userId,
-                language: room.language,
-                mode: 'quiz',
-                totalItems: room.totalQuestions,
-                correctItems,
-                accuracy,
-                xpEarned: p.score,
-              });
-              if (p.score > 0) {
-                await userRepository.addXpAndTouchStreak(p.userId, p.score);
-              }
-            }
-            broadcastLobbyList();
-          }
-        }
+        await advanceRoundOrFinish(room);
 
         broadcastToRoom(room.roomCode, {
           type: 'room:state',
@@ -479,15 +503,16 @@ export function attachCollabWebSocket(server: HttpServer): void {
       if (msg.type === 'room:leave' && ws.roomCode) {
         const code = ws.roomCode;
         ws.roomCode = undefined;
-        removeParticipantFromRoom(code, ws.user.id);
+        await removeParticipantFromRoom(code, ws.user.id);
         broadcastLobbyList();
       }
     });
 
     ws.on('close', () => {
       if (ws.roomCode && ws.user) {
-        removeParticipantFromRoom(ws.roomCode, ws.user.id);
-        broadcastLobbyList();
+        const code = ws.roomCode;
+        const uid = ws.user.id;
+        void removeParticipantFromRoom(code, uid).then(() => broadcastLobbyList());
       }
     });
   });

@@ -154,7 +154,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              Разбор
+              Изучение
             </button>
             <button
               type="button"
@@ -166,7 +166,7 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
               }`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Проверка
+              Повторение
             </button>
           </div>
 
@@ -187,13 +187,13 @@ export const AiTutorView: React.FC<AiTutorViewProps> = ({
         <div className="text-sm text-[#4D5259]">
           {preset === 'study' ? (
             <span>
-              <strong className="text-[#1E2023]">Режим «Разбор»:</strong> простое объяснение слов,
-              правил и живых примеров употребления.
+              <strong className="text-[#1E2023]">Пресет «Изучение»:</strong> подробное объяснение
+              новых слов, грамматических правил и живых примеров употребления.
             </span>
           ) : (
             <span>
-              <strong className="text-[#1E2023]">Режим «Проверка»:</strong> короткие вопросы и
-              задания по словам из вашего словаря.
+              <strong className="text-[#1E2023]">Пресет «Повторение»:</strong> интерактивные тесты,
+              вопросы и задания по словам из вашего словаря.
             </span>
           )}
         </div>
